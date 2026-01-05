@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ComfortK Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+
+<script src="https://cdn.jsdelivr.net/npm/fabric@5.3.0/dist/fabric.min.js"></script>
+
+<style>
+:root {
+  --glass: rgba(255,255,255,0.08);
+  --border: rgba(255,255,255,0.15);
+  --accent: #38bdf8;
+  --bg: #020617;
+  --text: #e5e7eb;
+}
+
+* { box-sizing: border-box; font-family: system-ui; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* Layout */
+.app {
+  display: flex;
+  height: 100vh;
+}
+
+/* Sidebar */
+.sidebar {
+  width: 300px;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  border-right: 1px solid var(--border);
+  padding: 12px;
+  overflow-y: auto;
+}
+
+/* Mobile */
+@media (max-width: 768px) {
+  .app {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+.btn, input, textarea {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: white;
+  font-size: 16px;
+}
+
+.btn {
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--accent);
+  color: black;
+}
+
+/* Canvas */
+.main {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 10px;
+}
+
+canvas {
+  background: white;
+  border-radius: 14px;
+  max-width: 100%;
+  max-height: 100%;
+}
+</style>
+</head>
+
+<body>
+
+<div class="app">
+
+  <div class="sidebar">
+    <h2>🎨 ComfortK Studio</h2>
+
+    <button class="btn" onclick="addText()">Add Text</button>
+    <button class="btn" onclick="addRect()">Add Shape</button>
+
+    <input type="file" accept="image/*" onchange="addImage(event)">
+
+    <button class="btn" onclick="removeBgReal()">🤖 AI Background Remove</button>
+
+    <button class="btn" onclick="undo()">↩ Undo</button>
+    <button class="btn" onclick="redo()">↪ Redo</button>
+
+    <button class="btn" onclick="exportPNG()">⬇ Export PNG</button>
+  </div>
+
+  <div class="main">
+    <canvas id="canvas" width="900" height="600"></canvas>
+  </div>
+
+</div>
+
+<script>
+/* ==========================
+   CONFIG
+========================== */
+const REMOVE_BG_API_KEY = "PASTE_YOUR_API_KEY_HERE";
+
+/* ==========================
+   CANVAS
+========================== */
+const canvas = new fabric.Canvas("canvas", {
+  preserveObjectStacking: true,
+  selection: true
+});
+
+/* ==========================
+   UNDO / REDO
+========================== */
+let history = [];
+let redoStack = [];
+
+function saveState() {
+  history.push(JSON.stringify(canvas.toJSON()));
+  if (history.length > 40) history.shift();
+  redoStack = [];
+}
+
+canvas.on("object:added", saveState);
+canvas.on("object:modified", saveState);
+canvas.on("object:removed", saveState);
+
+function undo() {
+  if (history.length > 1) {
+    redoStack.push(history.pop());
+    canvas.loadFromJSON(history[history.length - 1], canvas.renderAll.bind(canvas));
+  }
+}
+
+function redo() {
+  if (redoStack.length) {
+    const state = redoStack.pop();
+    history.push(state);
+    canvas.loadFromJSON(state, canvas.renderAll.bind(canvas));
+  }
+}
+
+/* ==========================
+   TOOLS
+========================== */
+function addText() {
+  canvas.add(new fabric.Textbox("Edit text", {
+    left: 80,
+    top: 80,
+    fontSize: 40,
+    fill: "#000",
+    fontWeight: "bold"
+  }));
+}
+
+function addRect() {
+  canvas.add(new fabric.Rect({
+    width: 250,
+    height: 140,
+    fill: "#38bdf8",
+    rx: 20,
+    ry: 20,
+    left: 100,
+    top: 200
+  }));
+}
+
+function addImage(e) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    fabric.Image.fromURL(reader.result, img => {
+      img.scaleToWidth(300);
+      canvas.add(img).setActiveObject(img);
+    });
+  };
+  reader.readAsDataURL(e.target.files[0]);
+}
+
+/* ==========================
+   REAL AI BACKGROUND REMOVE
+========================== */
+async function removeBgReal() {
+  const obj = canvas.getActiveObject();
+  if (!obj || obj.type !== "image") {
+    alert("Select an image first");
+    return;
+  }
+
+  const dataURL = obj.toDataURL({ format: "png" });
+  const blob = await (await fetch(dataURL)).blob();
+
+  const formData = new FormData();
+  formData.append("image_file", blob);
+  formData.append("size", "auto");
+
+  const res = await fetch("https://api.remove.bg/v1.0/removebg", {
+    method: "POST",
+    headers: {
+      "X-Api-Key": REMOVE_BG_API_KEY
+    },
+    body: formData
+  });
+
+  if (!res.ok) {
+    alert("AI background removal failed");
+    return;
+  }
+
+  const newBlob = await res.blob();
+  const url = URL.createObjectURL(newBlob);
+
+  fabric.Image.fromURL(url, img => {
+    img.left = obj.left;
+    img.top = obj.top;
+    img.scaleX = obj.scaleX;
+    img.scaleY = obj.scaleY;
+    canvas.remove(obj);
+    canvas.add(img).setActiveObject(img);
+  });
+}
+
+/* ==========================
+   EXPORT
+========================== */
+function exportPNG() {
+  const link = document.createElement("a");
+  link.download = "comfortk-design.png";
+  link.href = canvas.toDataURL({ format: "png" });
+  link.click();
+}
+
+/* INIT */
+saveState();
+</script>
+
+</body>
+</html>
